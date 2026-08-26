@@ -16,6 +16,16 @@ ENV_PATH = Path("/Users/kangsikseo/Desktop/.env")
 RESULT_DIR = Path("/Users/kangsikseo/Desktop/quantum_analysis_results")
 load_dotenv(ENV_PATH, override=False)
 
+# Streamlit Cloud는 로컬 .env 대신 st.secrets를 사용하므로 환경변수처럼 주입합니다.
+for _key in ("OPENAI_API_KEY", "IBM_QUANTUM_API_KEY", "IBM_QUANTUM_CRN", "IBM_QUANTUM_BACKEND"):
+    if not os.getenv(_key):
+        try:
+            _value = st.secrets.get(_key)
+            if _value:
+                os.environ[_key] = str(_value)
+        except Exception:
+            pass
+
 st.set_page_config(page_title="Evollard Quantum Art Agent", page_icon="⚛️", layout="wide")
 st.title("⚛️ Evollard 양자컴퓨팅 미술품 이미지 분석 에이전트")
 st.caption("고객 이미지 → LangChain + GPT Vision 5개 feature → IBM Quantum 실기기 3회")
@@ -24,7 +34,7 @@ with st.sidebar:
     st.header("실기기 실행 설정")
     backend_name = st.text_input("IBM backend (비워두면 least busy real hardware)", os.getenv("IBM_QUANTUM_BACKEND", ""))
     shots = st.number_input("Shots / run", min_value=64, max_value=4096, value=256, step=64)
-    st.info("OPENAI_API_KEY, IBM_QUANTUM_API_KEY, IBM_QUANTUM_CRN은 /Users/kangsikseo/Desktop/.env에서 읽습니다.")
+    st.info("Cloud 배포 시 OPENAI_API_KEY, IBM_QUANTUM_API_KEY, IBM_QUANTUM_CRN을 Streamlit Secrets에 등록합니다.")
     st.warning("각 QPU 실행은 최대 11초입니다. 초과하면 ERROR_TIMEOUT이며 simulator로 대체하지 않습니다.")
 
 uploaded = st.file_uploader("고객 그림 이미지를 업로드하세요", type=["png", "jpg", "jpeg", "webp"])
