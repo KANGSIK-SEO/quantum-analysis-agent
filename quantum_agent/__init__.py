@@ -1,3 +1,3 @@
-from .core import Feature, decode_repetition_code, features_to_qubit_bits, validate_features
+from .core import FEATURE_NAMES, Feature, validate_features
 
-__all__ = ["Feature", "decode_repetition_code", "features_to_qubit_bits", "validate_features"]
+__all__ = ["FEATURE_NAMES", "Feature", "validate_features"]

@@ -1,34 +1,21 @@
 import pytest
 
-from quantum_agent.core import (
-    Feature,
-    decode_repetition_code,
-    features_to_qubit_bits,
-    validate_features,
-)
+from quantum_agent.core import FEATURE_NAMES, Feature, validate_features
 
 
-def test_validate_features_requires_exactly_10_bounded_features():
-    features = [Feature(name=f"f{i}", value=i / 10, description="") for i in range(10)]
+def five_features():
+    return [Feature(name=name, value=i / 5, description="") for i, name in enumerate(FEATURE_NAMES)]
+
+
+def test_validate_features_requires_exactly_five_named_features():
+    features = five_features()
     assert validate_features(features) == features
+    with pytest.raises(ValueError, match="5개"):
+        validate_features(features[:4])
 
 
-def test_validate_features_rejects_wrong_count_and_out_of_range():
-    with pytest.raises(ValueError, match="10"):
-        validate_features([Feature(name="only-one", value=0.5, description="")])
-    with pytest.raises(ValueError, match="0.0 and 1.0"):
-        validate_features([Feature(name=f"f{i}", value=1.2 if i == 0 else 0.5, description="") for i in range(10)])
-
-
-def test_features_are_encoded_into_stable_binary_payload():
-    features = [Feature(name=f"f{i}", value=0.0 if i == 0 else 1.0, description="") for i in range(10)]
-    bits = features_to_qubit_bits(features)
-    assert len(bits) == 10
-    assert bits[0] == 0 and all(bit == 1 for bit in bits[1:])
-
-
-def test_repetition_code_majority_vote_corrects_single_bit_flip():
-    assert decode_repetition_code([0, 1, 0]) == 0
-    assert decode_repetition_code([1, 1, 0]) == 1
-    with pytest.raises(ValueError):
-        decode_repetition_code([0, 1])
+def test_validate_features_rejects_out_of_range():
+    features = five_features()
+    bad = features[:1] + [Feature(features[1].name, 1.2)] + features[2:]
+    with pytest.raises(ValueError, match="0.0과 1.0"):
+        validate_features(bad)

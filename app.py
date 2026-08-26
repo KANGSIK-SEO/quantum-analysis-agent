@@ -1,93 +1,87 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from quantum_agent.core import Feature, features_to_qubit_bits
+from quantum_agent.core import Feature
 from quantum_agent.features import extract_features
-from quantum_agent.qec import run_feature_repetition_codes_on_ibm
+from quantum_agent.quantum import build_feature_circuits, run_feature_analysis_on_ibm
 
-load_dotenv("/Users/kangsikseo/Desktop/.env")
+ENV_PATH = Path("/Users/kangsikseo/Desktop/.env")
+RESULT_DIR = Path("/Users/kangsikseo/Desktop/quantum_analysis_results")
+load_dotenv(ENV_PATH, override=False)
 
-st.set_page_config(page_title="Quantum Image Analysis Agent", page_icon="⚛️", layout="wide")
-st.title("⚛️ 양자컴퓨팅 분석 도우미")
-st.caption("LangChain + GPT Vision으로 10개 feature를 추출하고, IBM Quantum에서 feature별 3-qubit 오류정정을 실행합니다.")
+st.set_page_config(page_title="Evollard Quantum Art Agent", page_icon="⚛️", layout="wide")
+st.title("⚛️ Evollard 양자컴퓨팅 미술품 이미지 분석 에이전트")
+st.caption("고객 이미지 → LangChain + GPT Vision 5개 feature → IBM Quantum 실기기 3회")
 
 with st.sidebar:
-    st.header("IBM Quantum 설정")
-    backend_name = st.text_input("Backend (비워두면 least busy)", value=os.getenv("IBM_QUANTUM_BACKEND", ""))
-    shots = st.number_input("Shots", min_value=64, max_value=4096, value=256, step=64)
-    st.info("API key/CRN은 Desktop/.env에서만 읽으며 화면에 표시하지 않습니다.")
+    st.header("실기기 실행 설정")
+    backend_name = st.text_input("IBM backend (비워두면 least busy real hardware)", os.getenv("IBM_QUANTUM_BACKEND", ""))
+    shots = st.number_input("Shots / run", min_value=64, max_value=4096, value=256, step=64)
+    st.info("OPENAI_API_KEY, IBM_QUANTUM_API_KEY, IBM_QUANTUM_CRN은 /Users/kangsikseo/Desktop/.env에서 읽습니다.")
+    st.warning("각 QPU 실행은 최대 11초입니다. 초과하면 ERROR_TIMEOUT이며 simulator로 대체하지 않습니다.")
 
-uploaded = st.file_uploader("분석할 고객 이미지를 업로드하세요", type=["png", "jpg", "jpeg", "webp"])
+uploaded = st.file_uploader("고객 그림 이미지를 업로드하세요", type=["png", "jpg", "jpeg", "webp"])
+if not uploaded:
+    st.info("이미지를 업로드하면 분석 실행 버튼이 나타납니다.")
+    st.stop()
 
-if uploaded:
-    st.image(uploaded, caption=uploaded.name, width="stretch")
-    if st.button("이미지 분석 실행", type="primary", width="stretch"):
-        if not os.getenv("OPENAI_API_KEY"):
-            st.error("OPENAI_API_KEY가 /Users/kangsikseo/Desktop/.env에 없습니다.")
-            st.stop()
-        if not os.getenv("IBM_QUANTUM_API_KEY") or not os.getenv("IBM_QUANTUM_CRN"):
-            st.error("IBM_QUANTUM_API_KEY 또는 IBM_QUANTUM_CRN이 .env에 없습니다.")
-            st.stop()
+st.image(uploaded, caption=uploaded.name, use_container_width=True)
+if not st.button("이미지 분석 실행", type="primary", use_container_width=True):
+    st.stop()
 
-        try:
-            with st.spinner("GPT Vision + LangChain으로 10개 feature 추출 중..."):
-                extraction = extract_features(uploaded.getvalue())
-            st.subheader("1. GPT Vision feature 추출 결과")
-            feature_rows = [f.model_dump() for f in extraction.features]
-            st.dataframe(pd.DataFrame(feature_rows), width="stretch", hide_index=True)
-            st.write("**이미지 요약:**", extraction.summary)
+required = ("OPENAI_API_KEY", "IBM_QUANTUM_API_KEY", "IBM_QUANTUM_CRN")
+missing = [key for key in required if not os.getenv(key)]
+if missing:
+    st.error(f"필수 환경변수가 없습니다: {', '.join(missing)}")
+    st.stop()
 
-            values = [Feature(**row) for row in feature_rows]
-            bits = features_to_qubit_bits(values)
-            st.subheader("2. IBM Quantum feature별 오류정정 분석")
-            st.write(f"10개 feature를 각각 독립적인 3-qubit repetition code로 실행합니다. 입력 bits: **{bits}**")
+try:
+    with st.spinner("1/3 GPT Vision + LangChain이 정확히 5개 feature를 추출하는 중..."):
+        extraction = extract_features(uploaded.getvalue())
+    rows = [item.model_dump() for item in extraction.features]
+    st.subheader("1. GPT Vision 추출 feature 5개")
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    st.write("**이미지 요약:**", extraction.summary)
 
-            with st.spinner("IBM Quantum Platform에서 feature별 오류정정 회로 실행 중..."):
-                feature_results = run_feature_repetition_codes_on_ibm(
-                    token=os.environ["IBM_QUANTUM_API_KEY"],
-                    crn=os.environ["IBM_QUANTUM_CRN"],
-                    input_bits=bits,
-                    backend_name=backend_name or None,
-                    shots=int(shots),
-                )
+    features = [Feature(**row) for row in rows]
+    st.subheader("2. 생성된 Qiskit 회로")
+    st.caption("원본 정규화 값 5개를 각각 1큐비트 RY 회전으로 직접 전달합니다. 오류정정·repetition·다수결 없음.")
+    st.code("\n\n".join(str(c) for c in build_feature_circuits(features)), language="text")
 
-            average_pre = sum(item.pre_correction_accuracy for item in feature_results) / len(feature_results)
-            average_post = sum(item.post_correction_accuracy for item in feature_results) / len(feature_results)
-            corrected_bits = [item.corrected_bit for item in feature_results]
-            col1, col2, col3 = st.columns(3)
-            col1.metric("보정 전 평균 정확도", f"{average_pre:.2%}")
-            col2.metric("보정 후 평균 정확도", f"{average_post:.2%}")
-            col3.metric("보정 feature 수", f"{len(corrected_bits)}개")
+    with st.spinner("2/3 IBM Quantum 실기기에서 동일 회로를 3회 실행하는 중..."):
+        runs = run_feature_analysis_on_ibm(
+            features=features, token=os.environ["IBM_QUANTUM_API_KEY"],
+            crn=os.environ["IBM_QUANTUM_CRN"], repetitions=3, shots=int(shots),
+            backend_name=backend_name or None, timeout_seconds=11.0,
+        )
 
-            st.code("\n".join([
-                f"입력 특징:  [{','.join(map(str, bits))}]",
-                f"보정 특징:  [{','.join(map(str, corrected_bits))}]",
-                f"측정 횟수:  {int(shots)} / feature",
-                f"feature별 보정 전 평균 정확도: {average_pre:.2%}",
-                f"feature별 보정 후 평균 정확도: {average_post:.2%}",
-                "각 feature의 원본 value와 보정 bit를 아래 표에 유지했습니다.",
-            ]))
-
-            feature_result_rows = []
-            for feature, result in zip(feature_rows, feature_results):
-                feature_result_rows.append({
-                    "feature": feature["name"],
-                    "원본 value": feature["value"],
-                    "입력 bit": result.input_bit,
-                    "보정 bit": result.corrected_bit,
-                    "보정 전 정확도": result.pre_correction_accuracy,
-                    "보정 후 정확도": result.post_correction_accuracy,
-                    "측정 counts": result.counts,
-                })
-            st.write("**feature별 보정 결과 — 원본 10개 값 유지**")
-            st.dataframe(pd.DataFrame(feature_result_rows), width="stretch", hide_index=True)
-            st.warning("주의: 3-qubit repetition code는 각 feature의 단일 bit-flip 오류를 완화합니다. 이미지 진위·가치는 이 결과만으로 판단하면 안 됩니다.")
-        except Exception as exc:
-            st.exception(exc)
-else:
-    st.info("이미지를 업로드하면 분석 버튼이 나타납니다.")
+    st.subheader("3. 실기기 raw 결과")
+    report_lines = ["=" * 72, "Evollard Quantum Art Analysis", f"image={uploaded.name}",
+                    f"created={datetime.now().isoformat(timespec='seconds')}", ""]
+    for run_index, result_rows in enumerate(runs, start=1):
+        st.markdown(f"**Run {run_index}**")
+        data = [r.__dict__ for r in result_rows]
+        st.dataframe(pd.DataFrame(data), use_container_width=True, hide_index=True)
+        report_lines += [f"[RUN {run_index}]"]
+        for item in result_rows:
+            report_lines.append(str(item))
+        if any(r.status != "SUCCESS" for r in result_rows):
+            st.error(f"Run {run_index}: 11초 제한 초과/실기기 오류. simulator 대체 없음.")
+    report_lines.append("=" * 72)
+    RESULT_DIR.mkdir(parents=True, exist_ok=True)
+    report_path = RESULT_DIR / f"{datetime.now():%Y%m%d_%H%M%S}_{Path(uploaded.name).stem}.txt"
+    report_path.write_text("\n".join(report_lines), encoding="utf-8")
+    st.success(f"결과 TXT 저장 완료: {report_path}")
+    st.download_button("결과 TXT 다운로드", report_path.read_bytes(), file_name=report_path.name, mime="text/plain")
+    st.warning("이 결과는 진품/가품을 단독 확정하지 않는 보조 분석입니다.")
+except RuntimeError as exc:
+    st.error(str(exc))
+except Exception as exc:
+    st.exception(exc)
